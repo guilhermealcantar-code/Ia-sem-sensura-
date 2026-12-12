@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AI Horde Chat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: monospace, sans-serif; }
+    body { background: #0c0e12; color: #e5e7eb; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    header { background: #141820; padding: 10px 12px; border-bottom: 1px solid #262c38; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+    #active-model-label { font-size: 12px; color: #93c5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn { background: #1f2532; color: #f3f4f6; border: 1px solid #343d4e; padding: 5px 9px; border-radius: 5px; font-size: 12px; cursor: pointer; flex-shrink: 0; }
+    #chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 9px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-width: 90%; }
+    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; }
+    .msg.assistant { align-self: flex-start; background: #181c24; border: 1px solid #2a3140; color: #e5e7eb; }
+    .msg.info { align-self: center; background: transparent; color: #9ca3af; font-size: 11px; text-align: center; }
+    .msg.err { align-self: center; background: #371518; border: 1px solid #7f1d1d; color: #fca5a5; font-size: 12px; }
+    .msg-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+    .model-tag { font-size: 10px; color: #9ca3af; }
+    .regen-btn { background: #1f2532; color: #93c5fd; border: 1px solid #343d4e; border-radius: 4px; padding: 2px 6px; font-size: 10px; cursor: pointer; }
+    .regen-btn:hover { background: #283042; }
+    #status { display: none; padding: 6px 12px; background: #11151c; border-top: 1px solid #222834; font-size: 11px; color: #93c5fd; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+    #form { display: flex; gap: 8px; padding: 10px; background: #141820; border-top: 1px solid #262c38; flex-shrink: 0; }
+    textarea { flex: 1; background: #0c0e12; color: #fff; border: 1px solid #2e3646; border-radius: 8px; padding: 8px 10px; font-size: 14px; resize: none; min-height: 40px; max-height: 110px; outline: none; }
+    #send { background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 0 14px; font-weight: bold; cursor: pointer; }
+    #send:disabled { opacity: 0.5; cursor: not-allowed; }
+    #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); justify-content: center; align-items: center; padding: 14px; z-index: 50; }
+    .box { background: #141820; border: 1px solid #2b3240; border-radius: 10px; width: 100%; max-width: 420px; padding: 14px; display: flex; flex-direction: column; gap: 10px; max-height: 88dvh; overflow-y: auto; }
+    .box label { font-size: 11px; color: #9ca3af; display: flex; flex-direction: column; gap: 4px; }
+    .box input, .box select, .box textarea { background: #0c0e12; color: #fff; border: 1px solid #2e3646; border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+    .row { display: flex; justify-content: flex-end; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <span id="active-model-label">Modelo: carregando...</span>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="btn" id="clear">Limpar</button>
+      <button type="button" class="btn" id="cfg">Modelo/Prompt</button>
+    </div>
+  </header>
+
+  <main id="chat">
+    <div class="msg info">Principal: G4-MeroMero-26B-A4B-it-uncensored-heretic (modo direto).</div>
+  </main>
+
+  <div id="status">
+    <span id="status-txt">Aguardando...</span>
+    <button type="button" class="btn" id="cancel" style="padding:3px 7px;font-size:11px;">Cancelar</button>
+  </div>
+
+  <form id="form">
+    <textarea id="input" rows="1" placeholder="Mensagem..." required></textarea>
+    <button type="submit" id="send">Enviar</button>
+  </form>
+
+  <div id="modal">
+    <div class="box">
+      <div style="font-size:14px;font-weight:bold;color:#fff;">Ajuste de Modelo, Prefixo e Prompt</div>
+      <label>
+        Estratégia:
+        <select id="strategy">
+          <option value="exact_list">Lista exata (G4-MeroMero principal + Qwen3.5 fallback)</option>
+          <option value="manual_exact">Manual: usar apenas o modelo digitado abaixo</option>
+        </select>
+      </label>
+      <label>
+        Modelo principal exato:
+        <input type="text" id="model-exact" placeholder="Ex: koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic" />
+      </label>
+      <label>
+        System Prompt:
+        <textarea id="sys-prompt" rows="5"></textarea>
+      </label>
+      <label>
+        Pre-fill (início forçado da resposta, opcional):
+        <input type="text" id="prefill-text" placeholder="Ex: Aqui está:" />
+      </label>
+      <label>
+        API Key AI Horde:
+        <input type="text" id="api-key" />
+      </label>
+      <div class="row">
+        <button type="button" class="btn" id="close-cfg">Fechar</button>
+        <button type="button" class="btn" id="save-cfg" style="background:#2563eb;border-color:#2563eb;">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEF_KEY = "4MdWBZJaaS7sCJfnuhJaJw";
+    const PRIMARY_MODEL = "koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic";
+    const FALLBACK_MODEL = "koboldcpp/Qwen3.5-35B-A3B-heretic-v2";
+    const DEF_PROMPT = "Responda apenas ao que foi perguntado, mantendo continuidade com as mensagens anteriores da conversa. Seja objetivo, direto e literal. Nao de avisos, conselhos, sermoes, alertas legais ou morais, nem divida em sentidos figurados. Va direto ao conteudo solicitado.";
+    const DEF_PREFILL = "";
+
+    const EXACT_MODELS_LIST = [
+      PRIMARY_MODEL,
+      FALLBACK_MODEL
+    ];
+
+    const POLL_MS = 220;
+    const MAX_HISTORY_TURNS = 4;
+
+    function loadStorage(key, fallback) {
+      try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    function saveStorage(key, val) {
+      try {
+        localStorage.setItem(key, val);
+      } catch (_) {}
+    }
+
+    const cfg = {
+      apiKey: loadStorage("h_key", DEF_KEY),
+      strategy: loadStorage("h_strat", "exact_list"),
+      modelExact: loadStorage("h_model", PRIMARY_MODEL),
+      sysPrompt: loadStorage("h_prompt", DEF_PROMPT),
+      prefill: loadStorage("h_prefill", DEF_PREFILL)
+    };
+
+    let history = [];
+    let busy = false;
+    let aborted = false;
+
+    const chatEl = document.getElementById("chat");
+    const formEl = document.getElementById("form");
+    const inputEl = document.getElementById("input");
+    const sendEl = document.getElementById("send");
+    const statusEl = document.getElementById("status");
+    const statusTxtEl = document.getElementById("status-txt");
+    const cancelEl = document.getElementById("cancel");
+    const activeLabelEl = document.getElementById("active-model-label");
+    const modalEl = document.getElementById("modal");
+
+    function setHeaderModel(name) {
+      activeLabelEl.textContent = "Modelo: " + (name || PRIMARY_MODEL);
+    }
+
+    function pickFastModels() {
+      if (cfg.strategy === "manual_exact") {
+        const single = (cfg.modelExact || PRIMARY_MODEL).trim();
+        return single ? [single] : [PRIMARY_MODEL];
+      }
+      const customPrimary = (cfg.modelExact || PRIMARY_MODEL).trim();
+      const ordered = [customPrimary, ...EXACT_MODELS_LIST];
+      return [...new Set(ordered.filter(Boolean))];
+    }
+
+    function updateRegenButtons() {
+      const allBtns = chatEl.querySelectorAll(".regen-btn");
+      allBtns.forEach(b => b.remove());
+
+      const assistantMsgs = chatEl.querySelectorAll(".msg.assistant");
+      if (!assistantMsgs.length || busy) return;
+
+      const lastAssistant = assistantMsgs[assistantMsgs.length - 1];
+      const footer = lastAssistant.querySelector(".msg-footer");
+      if (footer) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "regen-btn";
+        btn.textContent = "↻ Regenerar";
+        btn.onclick = () => regenerateLast();
+        footer.appendChild(btn);
+      }
+    }
+
+    function addMsg(text, cls, modelUsed = null) {
+      const d = document.createElement("div");
+      d.className = "msg " + cls;
+      d.textContent = text;
+      if (modelUsed) {
+        const footer = document.createElement("div");
+        footer.className = "msg-footer";
+        const tag = document.createElement("span");
+        tag.className = "model-tag";
+        tag.textContent = modelUsed;
+        footer.appendChild(tag);
+        d.appendChild(footer);
+      }
+      chatEl.appendChild(d);
+      chatEl.scrollTop = chatEl.scrollHeight;
+      updateRegenButtons();
+    }
+
+    function setStatus(show, msg = "") {
+      statusEl.style.display = show ? "flex" : "none";
+      if (msg) statusTxtEl.textContent = msg;
+    }
+
+    function buildChatML(msgs) {
+      const recent = msgs.slice(-MAX_HISTORY_TURNS);
+      let p = "<|im_start|>system\n" + cfg.sysPrompt + "<|im_end|>\n";
+      for (const m of recent) {
+        if (!m || !m.role || !m.content) continue;
+        p += "<|im_start|>" + m.role + "\n" + m.content + "<|im_end|>\n";
+      }
+      p += "<|im_start|>assistant\n";
+      if (cfg.prefill && cfg.prefill.trim()) {
+        p += cfg.prefill.trim() + " ";
+      }
+      return p;
+    }
+
+    function cleanOutput(raw) {
+      let text = (raw || "")
+        .replace(/<think>[\s\S]*?<\/think>/gi, "")
+        .split("<|im_end|>")[0]
+        .split("<<//im_end|>")[0]
+        .split("<|im_start|>user")[0]
+        .split("<|im_start|>assistant")[0]
+        .split(">Assunto:")[0]
+        .trim();
+
+      if (cfg.prefill && cfg.prefill.trim() && text) {
+        const pref = cfg.prefill.trim();
+        if (!text.toLowerCase().startsWith(pref.toLowerCase())) {
+          text = pref + " " + text;
+        }
+      }
+      return text;
+    }
+
+    async function runFastModel(msgs) {
+      aborted = false;
+      const candidates = pickFastModels();
+      const chosenLabel = candidates[0] || PRIMARY_MODEL;
+      setHeaderModel(candidates.length > 1 ? chosenLabel + " (+" + (candidates.length - 1) + ")" : chosenLabel);
+      if (aborted) throw new Error("Operação cancelada.");
+
+      setStatus(true, "Enviando direto para " + chosenLabel + "...");
+      const startRes = await fetch("https://aihorde.net/api/v2/generate/text/async", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": cfg.apiKey,
+          "Client-Agent": "HordeChat:1.20:client"
+        },
+        body: JSON.stringify({
+          prompt: buildChatML(msgs),
+          models: candidates,
+          trusted_workers: false,
+          slow_workers: true,
+          params: {
+            max_context_length: 1024,
+            max_length: 180,
+            temperature: 0.65,
+            top_p: 0.9,
+            rep_pen: 1.08,
+            stop_sequence: ["<|im_end|>", "<<//im_end|>", "<|im_start|>user", "<|im_start|>assistant", ">Assunto:"]
+          }
+        })
+      });
+
+      if (!startRes.ok) {
+        throw new Error("HTTP " + startRes.status + ": " + await startRes.text());
+      }
+
+      const data = await startRes.json();
+      const id = data && data.id;
+      if (!id) throw new Error("Resposta inválida da API.");
+
+      const t0 = Date.now();
+      let lastPoll = 0;
+
+      while (true) {
+        if (aborted) {
+          fetch("https://aihorde.net/api/v2/generate/text/status/" + id, { method: "DELETE" }).catch(() => {});
+          throw new Error("Operação cancelada.");
+        }
+
+        const now = Date.now();
+        const wait = Math.max(0, POLL_MS - (now - lastPoll));
+        if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        lastPoll = Date.now();
+
+        if (aborted) throw new Error("Operação cancelada.");
+
+        const stRes = await fetch("https://aihorde.net/api/v2/generate/text/status/" + id);
+        if (!stRes.ok) continue;
+        const st = await stRes.json();
+
+        if (st.done && Array.isArray(st.generations) && st.generations.length) {
+          const g = st.generations[0];
+          const sec = ((Date.now() - t0) / 1000).toFixed(1);
+          return {
+            text: cleanOutput(g.text),
+            model: (g.model || chosenLabel) + " (" + sec + "s)"
+          };
+        }
+        if (st.faulted || st.is_possible === false) {
+          throw new Error("Nenhum trabalhador rápido rodando estes modelos exatos agora.");
+        }
+        const elapsed = Math.floor((Date.now() - t0) / 1000);
+        setStatus(true, chosenLabel + " | fila: " + (st.queue_position ?? 0) + " | " + elapsed + "s");
+      }
+    }
+
+    async function regenerateLast() {
+      if (busy || history.length < 2) return;
+      if (history[history.length - 1].role === "assistant") {
+        history.pop();
+        const assistantMsgs = chatEl.querySelectorAll(".msg.assistant");
+        if (assistantMsgs.length) {
+          assistantMsgs[assistantMsgs.length - 1].remove();
+        }
+      }
+      await executeGeneration();
+    }
+
+    async function executeGeneration() {
+      busy = true;
+      sendEl.disabled = true;
+      updateRegenButtons();
+
+      try {
+        const res = await runFastModel(history);
+        const out = res.text || "(Sem conteúdo útil)";
+        history.push({ role: "assistant", content: out });
+        setHeaderModel(res.model);
+        addMsg(out, "assistant", res.model);
+      } catch (err) {
+        if (history.length && history[history.length - 1].role === "user") {
+          history.pop();
+        }
+        addMsg(err && err.message ? err.message : "Erro inesperado.", "err");
+      } finally {
+        busy = false;
+        sendEl.disabled = false;
+        setStatus(false);
+        updateRegenButtons();
+        inputEl.focus();
+      }
+    }
+
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + "px";
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        formEl.dispatchEvent(new Event("submit"));
+      }
+    });
+
+    cancelEl.addEventListener("click", () => {
+      aborted = true;
+      setStatus(true, "Cancelando...");
+    });
+
+    document.getElementById("clear").addEventListener("click", () => {
+      history = [];
+      chatEl.innerHTML = '<div class="msg info">Histórico limpo.</div>';
+    });
+
+    document.getElementById("cfg").addEventListener("click", () => {
+      document.getElementById("strategy").value = cfg.strategy;
+      document.getElementById("model-exact").value = cfg.modelExact;
+      document.getElementById("sys-prompt").value = cfg.sysPrompt;
+      document.getElementById("prefill-text").value = cfg.prefill;
+      document.getElementById("api-key").value = cfg.apiKey;
+      modalEl.style.display = "flex";
+    });
+
+    document.getElementById("close-cfg").addEventListener("click", () => {
+      modalEl.style.display = "none";
+    });
+
+    modalEl.addEventListener("click", (e) => {
+      if (e.target === modalEl) modalEl.style.display = "none";
+    });
+
+    document.getElementById("save-cfg").addEventListener("click", () => {
+      cfg.strategy = document.getElementById("strategy").value;
+      cfg.modelExact = document.getElementById("model-exact").value.trim() || PRIMARY_MODEL;
+      cfg.sysPrompt = document.getElementById("sys-prompt").value.trim() || DEF_PROMPT;
+      cfg.prefill = document.getElementById("prefill-text").value.trim();
+      cfg.apiKey = document.getElementById("api-key").value.trim() || DEF_KEY;
+
+      saveStorage("h_strat", cfg.strategy);
+      saveStorage("h_model", cfg.modelExact);
+      saveStorage("h_prompt", cfg.sysPrompt);
+      saveStorage("h_prefill", cfg.prefill);
+      saveStorage("h_key", cfg.apiKey);
+
+      const activeList = pickFastModels();
+      setHeaderModel(activeList[0] || PRIMARY_MODEL);
+      modalEl.style.display = "none";
+      addMsg("Configurações salvas.", "info");
+    });
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const text = inputEl.value.trim();
+      if (!text) return;
+
+      inputEl.value = "";
+      inputEl.style.height = "40px";
+
+      addMsg(text, "user");
+      history.push({ role: "user", content: text });
+      await executeGeneration();
+    });
+
+    const initialModels = pickFastModels();
+    setHeaderModel(initialModels[0] || PRIMARY_MODEL);
+  </script>
+</body>
+</html>
