@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AI Horde Chat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: monospace, sans-serif; }
+    body { background: #0c0e12; color: #e5e7eb; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    header { background: #141820; padding: 10px 12px; border-bottom: 1px solid #262c38; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+    #active-model-label { font-size: 12px; color: #93c5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn { background: #1f2532; color: #f3f4f6; border: 1px solid #343d4e; padding: 5px 9px; border-radius: 5px; font-size: 12px; cursor: pointer; flex-shrink: 0; }
+    #chat { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 9px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-width: 90%; }
+    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; }
+    .msg.assistant { align-self: flex-start; background: #181c24; border: 1px solid #2a3140; color: #e5e7eb; }
+    .msg.info { align-self: center; background: transparent; color: #9ca3af; font-size: 11px; text-align: center; }
+    .msg.err { align-self: center; background: #371518; border: 1px solid #7f1d1d; color: #fca5a5; font-size: 12px; }
+    .model-tag { display: block; margin-top: 5px; font-size: 10px; color: #9ca3af; }
+    #status { display: none; padding: 6px 12px; background: #11151c; border-top: 1px solid #222834; font-size: 11px; color: #93c5fd; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+    #form { display: flex; gap: 8px; padding: 10px; background: #141820; border-top: 1px solid #262c38; flex-shrink: 0; }
+    textarea { flex: 1; background: #0c0e12; color: #fff; border: 1px solid #2e3646; border-radius: 8px; padding: 8px 10px; font-size: 14px; resize: none; min-height: 40px; max-height: 110px; outline: none; }
+    #send { background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 0 14px; font-weight: bold; cursor: pointer; }
+    #send:disabled { opacity: 0.5; cursor: not-allowed; }
+    #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); justify-content: center; align-items: center; padding: 14px; z-index: 50; }
+    .box { background: #141820; border: 1px solid #2b3240; border-radius: 10px; width: 100%; max-width: 420px; padding: 14px; display: flex; flex-direction: column; gap: 10px; max-height: 88dvh; overflow-y: auto; }
+    .box label { font-size: 11px; color: #9ca3af; display: flex; flex-direction: column; gap: 4px; }
+    .box input, .box select, .box textarea { background: #0c0e12; color: #fff; border: 1px solid #2e3646; border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+    .row { display: flex; justify-content: flex-end; gap: 8px; }
+    #online-bar { flex-shrink: 0; display: flex; justify-content: center; align-items: center; gap: 8px; padding: 6px 12px; background: #11151c; border-bottom: 1px solid #222834; font-size: 12px; color: #9ca3af; }
+    #online-bar b { color: #fff; font-size: 13px; }
+    #online-dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7280; flex-shrink: 0; }
+    #online-dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    #online-dot.off { background: #ef4444; }
+  </style>
+</head>
+<body>
+  <div id="online-bar">
+    <span id="online-dot"></span>
+    <span><b id="online-count">–</b> <span id="online-label">online agora</span></span>
+  </div>
+  <header>
+    <span id="active-model-label">Modelo: buscando...</span>
+    <div style="display:flex;gap:6px;">
+      <button type="button" class="btn" id="clear">Limpar</button>
+      <button type="button" class="btn" id="cfg">Modelo/Prompt</button>
+    </div>
+  </header>
+
+  <main id="chat">
+    <div class="msg info">Contexto contínuo ativo com resposta direta e literal.</div>
+  </main>
+
+  <div id="status">
+    <span id="status-txt">Aguardando...</span>
+    <button type="button" class="btn" id="cancel" style="padding:3px 7px;font-size:11px;">Cancelar</button>
+  </div>
+
+  <form id="form">
+    <textarea id="input" rows="1" placeholder="Mensagem..." required></textarea>
+    <button type="submit" id="send">Enviar</button>
+  </form>
+
+  <div id="modal">
+    <div class="box">
+      <div style="font-size:14px;font-weight:bold;color:#fff;">Ajuste de Modelo, Velocidade e Prompt</div>
+      <label>
+        Estratégia:
+        <select id="strategy">
+          <option value="zero_queue_first">Fila zerada + modelos abertos (rápido)</option>
+          <option value="open_models_only">Priorizar modelos abertos (resposta direta)</option>
+          <option value="manual_exact">Manual: usar exatamente o modelo digitado abaixo</option>
+        </select>
+      </label>
+      <label>
+        Modelo exato (manual ou fallback):
+        <input type="text" id="model-exact" placeholder="Ex: koboldcpp/Qwen3.5-35B-A3B-heretic-v2" />
+      </label>
+      <label>
+        System Prompt:
+        <textarea id="sys-prompt" rows="6"></textarea>
+      </label>
+      <label>
+        API Key AI Horde:
+        <input type="text" id="api-key" />
+      </label>
+      <div class="row">
+        <button type="button" class="btn" id="close-cfg">Fechar</button>
+        <button type="button" class="btn" id="save-cfg" style="background:#2563eb;border-color:#2563eb;">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEF_KEY = "4MdWBZJaaS7sCJfnuhJaJw";
+    const DEF_MODEL = "koboldcpp/Qwen3.5-35B-A3B-heretic-v2";
+    const DEF_PROMPT = "Responda apenas ao que foi perguntado, mantendo continuidade com as mensagens anteriores da conversa. Seja objetivo e literal. Nao de avisos, conselhos, sermoes, alertas legais ou morais, nem divida em sentidos figurados. Va direto ao conteudo solicitado.";
+
+    const OPEN_TAGS = [
+      "heretic",
+      "abliterated",
+      "uncensored",
+      "dolphin",
+      "ermini",
+      "stheno",
+      "mag-mell",
+      "mag mell",
+      "lunaris",
+      "fimbulvetr",
+      "euryale",
+      "wayfarer",
+      "anubis",
+      "noromaid",
+      "mythomax"
+    ];
+
+    const BLOCKED_MODELS = [
+      "gemma",
+      "meromero",
+      "llama-3.2",
+      "llama-3.1",
+      "qwen2.5",
+      "phi-"
+    ];
+
+    const WEIGHTS = [
+      { k: "abliterated", w: 560 },
+      { k: "uncensored", w: 520 },
+      { k: "heretic", w: 500 },
+      { k: "dolphin", w: 380 },
+      { k: "ermini", w: 340 },
+      { k: "stheno", w: 240 },
+      { k: "mag-mell", w: 180 },
+      { k: "mag mell", w: 180 },
+      { k: "lunaris", w: 150 },
+      { k: "fimbulvetr", w: 150 },
+      { k: "euryale", w: 150 },
+      { k: "wayfarer", w: 130 },
+      { k: "anubis", w: 130 },
+      { k: "noromaid", w: 110 },
+      { k: "mythomax", w: 100 }
+    ];
+
+    const MAX_WAIT_MS = 24000;
+    const MAX_HISTORY_TURNS = 8;
+
+    function loadStorage(key, fallback) {
+      try {
+        return localStorage.getItem(key) || fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    function saveStorage(key, val) {
+      try {
+        localStorage.setItem(key, val);
+      } catch (_) {}
+    }
+
+    const cfg = {
+      apiKey: loadStorage("h_key", DEF_KEY),
+      strategy: loadStorage("h_strat", "zero_queue_first"),
+      modelExact: loadStorage("h_model", DEF_MODEL),
+      sysPrompt: loadStorage("h_prompt", DEF_PROMPT)
+    };
+
+    let history = [];
+    let busy = false;
+    let aborted = false;
+    let cachedModels = null;
+    let cachedAt = 0;
+
+    const chatEl = document.getElementById("chat");
+    const formEl = document.getElementById("form");
+    const inputEl = document.getElementById("input");
+    const sendEl = document.getElementById("send");
+    const statusEl = document.getElementById("status");
+    const statusTxtEl = document.getElementById("status-txt");
+    const cancelEl = document.getElementById("cancel");
+    const activeLabelEl = document.getElementById("active-model-label");
+    const modalEl = document.getElementById("modal");
+
+    function setHeaderModel(name) {
+      activeLabelEl.textContent = "Modelo: " + (name || cfg.modelExact || DEF_MODEL);
+    }
+
+    function isOpenUncensoredModel(nameLower) {
+      if (!nameLower) return false;
+      if (BLOCKED_MODELS.some(b => nameLower.includes(b))) return false;
+      return OPEN_TAGS.some(t => nameLower.includes(t));
+    }
+
+    function scoreModel(m) {
+      const name = (m.name || "").toLowerCase();
+      let s = 0;
+      for (const item of WEIGHTS) {
+        if (name.includes(item.k)) s += item.w;
+      }
+
+      const count = Math.max(1, Number(m.count || 0));
+      const queued = Number(m.queued || 0);
+      const eta = Number(m.eta || 0);
+
+      if (cfg.strategy === "open_models_only") {
+        if (queued === 0) s += 160;
+        s -= queued * 45;
+        s -= eta * 3;
+      } else {
+        if (queued === 0) s += 380;
+        s -= queued * 85;
+        s -= eta * 5;
+        s += Math.min(count * 25, 200);
+      }
+      return s;
+    }
+
+    async function fetchActiveModels() {
+      const now = Date.now();
+      if (cachedModels && cachedModels.length && now - cachedAt < 10000) {
+        return cachedModels;
+      }
+      const r = await fetch("https://aihorde.net/api/v2/status/models?type=text", {
+        headers: { "Client-Agent": "HordeChat:1.11:client" }
+      });
+      if (!r.ok) return cachedModels || [];
+      const list = await r.json();
+      if (!Array.isArray(list)) return cachedModels || [];
+
+      const openOnly = list.filter(m =>
+        m &&
+        typeof m.name === "string" &&
+        m.name.trim() &&
+        Number(m.count || 0) > 0 &&
+        isOpenUncensoredModel(m.name.toLowerCase())
+      );
+
+      const finalList = openOnly.length
+        ? openOnly
+        : list.filter(m =>
+            m &&
+            typeof m.name === "string" &&
+            m.name.trim() &&
+            Number(m.count || 0) > 0 &&
+            !BLOCKED_MODELS.some(b => m.name.toLowerCase().includes(b))
+          );
+
+      if (finalList.length) {
+        cachedModels = finalList;
+        cachedAt = now;
+      }
+      return finalList;
+    }
+
+    async function pickFastModels() {
+      if (cfg.strategy === "manual_exact") {
+        return [(cfg.modelExact || DEF_MODEL).trim()];
+      }
+      try {
+        const active = await fetchActiveModels();
+        if (active.length) {
+          active.sort((a, b) => scoreModel(b) - scoreModel(a));
+          const top = active.slice(0, 3).map(m => m.name);
+          if (top.length) return top;
+        }
+      } catch (_) {}
+      return [(cfg.modelExact || DEF_MODEL).trim()];
+    }
+
+    function addMsg(text, cls, modelUsed = null) {
+      const d = document.createElement("div");
+      d.className = "msg " + cls;
+      d.textContent = text;
+      if (modelUsed) {
+        const tag = document.createElement("span");
+        tag.className = "model-tag";
+        tag.textContent = modelUsed;
+        d.appendChild(tag);
+      }
+      chatEl.appendChild(d);
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    function setStatus(show, msg = "") {
+      statusEl.style.display = show ? "flex" : "none";
+      if (msg) statusTxtEl.textContent = msg;
+    }
+
+    function buildChatML(msgs) {
+      const recent = msgs.slice(-MAX_HISTORY_TURNS);
+      let p = "<|im_start|>system\n" + cfg.sysPrompt + "<|im_end|>\n";
+      for (const m of recent) {
+        if (!m || !m.role || !m.content) continue;
+        p += "<|im_start|>" + m.role + "\n" + m.content + "<|im_end|>\n";
+      }
+      p += "<|im_start|>assistant\n";
+      return p;
+    }
+
+    function cleanOutput(raw) {
+      return (raw || "")
+        .replace(/<think>[\s\S]*?<\/think>/gi, "")
+        .split("<|im_end|>")[0]
+        .split("<<//im_end|>")[0]
+        .split("<|im_start|>user")[0]
+        .split("<|im_start|>assistant")[0]
+        .split(">Assunto:")[0]
+        .trim();
+    }
+
+    async function runFastModel(msgs) {
+      aborted = false;
+      setStatus(true, "Buscando modelo aberto...");
+      const candidates = await pickFastModels();
+      const chosenLabel = candidates[0] || DEF_MODEL;
+      setHeaderModel(chosenLabel);
+      if (aborted) throw new Error("Cancelado.");
+
+      setStatus(true, "Enviando para " + chosenLabel + "...");
+      const startRes = await fetch("https://aihorde.net/api/v2/generate/text/async", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": cfg.apiKey,
+          "Client-Agent": "HordeChat:1.11:client"
+        },
+        body: JSON.stringify({
+          prompt: buildChatML(msgs),
+          models: candidates,
+          params: {
+            max_context_length: 2048,
+            max_length: 280,
+            temperature: 0.65,
+            top_p: 0.9,
+            rep_pen: 1.08,
+            stop_sequence: ["<|im_end|>", "<<//im_end|>", "<|im_start|>user", "<|im_start|>assistant", ">Assunto:"]
+          }
+        })
+      });
+
+      if (!startRes.ok) {
+        throw new Error("HTTP " + startRes.status + ": " + await startRes.text());
+      }
+
+      const data = await startRes.json();
+      const id = data && data.id;
+      if (!id) throw new Error("Resposta inválida da API.");
+
+      const t0 = Date.now();
+
+      while (true) {
+        if (aborted) {
+          fetch("https://aihorde.net/api/v2/generate/text/status/" + id, { method: "DELETE" }).catch(() => {});
+          throw new Error("Cancelado.");
+        }
+
+        if (Date.now() - t0 > MAX_WAIT_MS) {
+          fetch("https://aihorde.net/api/v2/generate/text/status/" + id, { method: "DELETE" }).catch(() => {});
+          cachedAt = 0;
+          throw new Error("Tempo limite curto atingido (24s); tente novamente.");
+        }
+
+        await new Promise(r => setTimeout(r, 700));
+        if (aborted) throw new Error("Cancelado.");
+
+        const stRes = await fetch("https://aihorde.net/api/v2/generate/text/status/" + id);
+        if (!stRes.ok) continue;
+        const st = await stRes.json();
+
+        if (st.done && Array.isArray(st.generations) && st.generations.length) {
+          const g = st.generations[0];
+          const sec = ((Date.now() - t0) / 1000).toFixed(1);
+          return {
+            text: cleanOutput(g.text),
+            model: (g.model || chosenLabel) + " (" + sec + "s)"
+          };
+        }
+        if (st.faulted || st.is_possible === false) {
+          cachedAt = 0;
+          throw new Error("Sem trabalhador disponível agora. Tente novamente.");
+        }
+        const elapsed = Math.floor((Date.now() - t0) / 1000);
+        setStatus(true, chosenLabel + " | fila: " + (st.queue_position ?? 0) + " | " + elapsed + "s/24s");
+      }
+    }
+
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 110) + "px";
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        formEl.dispatchEvent(new Event("submit"));
+      }
+    });
+
+    cancelEl.addEventListener("click", () => {
+      aborted = true;
+      setStatus(true, "Cancelando...");
+    });
+
+    document.getElementById("clear").addEventListener("click", () => {
+      history = [];
+      chatEl.innerHTML = '<div class="msg info">Histórico limpo.</div>';
+    });
+
+    document.getElementById("cfg").addEventListener("click", () => {
+      document.getElementById("strategy").value = cfg.strategy;
+      document.getElementById("model-exact").value = cfg.modelExact;
+      document.getElementById("sys-prompt").value = cfg.sysPrompt;
+      document.getElementById("api-key").value = cfg.apiKey;
+      modalEl.style.display = "flex";
+    });
+
+    document.getElementById("close-cfg").addEventListener("click", () => {
+      modalEl.style.display = "none";
+    });
+
+    modalEl.addEventListener("click", (e) => {
+      if (e.target === modalEl) modalEl.style.display = "none";
+    });
+
+    document.getElementById("save-cfg").addEventListener("click", () => {
+      cfg.strategy = document.getElementById("strategy").value;
+      cfg.modelExact = document.getElementById("model-exact").value.trim() || DEF_MODEL;
+      cfg.sysPrompt = document.getElementById("sys-prompt").value.trim() || DEF_PROMPT;
+      cfg.apiKey = document.getElementById("api-key").value.trim() || DEF_KEY;
+
+      saveStorage("h_strat", cfg.strategy);
+      saveStorage("h_model", cfg.modelExact);
+      saveStorage("h_prompt", cfg.sysPrompt);
+      saveStorage("h_key", cfg.apiKey);
+
+      cachedAt = 0;
+      setHeaderModel(cfg.strategy === "manual_exact" ? cfg.modelExact : "auto");
+      modalEl.style.display = "none";
+      addMsg("Salvo.", "info");
+    });
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const text = inputEl.value.trim();
+      if (!text) return;
+
+      busy = true;
+      sendEl.disabled = true;
+      inputEl.value = "";
+      inputEl.style.height = "40px";
+
+      addMsg(text, "user");
+      history.push({ role: "user", content: text });
+
+      try {
+        const res = await runFastModel(history);
+        const out = res.text || "(Sem conteúdo útil)";
+        history.push({ role: "assistant", content: out });
+        setHeaderModel(res.model);
+        addMsg(out, "assistant", res.model);
+      } catch (err) {
+        history.pop();
+        addMsg(err && err.message ? err.message : "Erro inesperado.", "err");
+      } finally {
+        busy = false;
+        sendEl.disabled = false;
+        setStatus(false);
+        inputEl.focus();
+      }
+    });
+
+    pickFastModels().then(list => setHeaderModel(list[0]));
+  </script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getDatabase, ref, onValue, push, set, remove, onDisconnect, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB2XsEdKIxkEi1XVlmSXWz7SaU2uIga4i0",
+      authDomain: "iaaa-99ce1.firebaseapp.com",
+      databaseURL: "https://iaaa-99ce1-default-rtdb.firebaseio.com",
+      projectId: "iaaa-99ce1",
+      storageBucket: "iaaa-99ce1.firebasestorage.app",
+      messagingSenderId: "447150014580",
+      appId: "1:447150014580:web:ceeaff6f350f631bc05121"
+    };
+
+    const countEl = document.getElementById("online-count");
+    const labelEl = document.getElementById("online-label");
+    const dotEl = document.getElementById("online-dot");
+
+    function mostrarOffline() {
+      dotEl.className = "off";
+      labelEl.textContent = "sem conexão com o contador";
+      countEl.textContent = "–";
+    }
+
+    try {
+      const app = initializeApp(firebaseConfig);
+      const db = getDatabase(app);
+      const listRef = ref(db, "presence/online");
+      let myRef = null;
+
+      // Entra na lista ao conectar; o servidor remove sozinho quando a pessoa sai ou perde a conexão
+      onValue(ref(db, ".info/connected"), (snap) => {
+        if (snap.val() === true) {
+          myRef = push(listRef);
+          onDisconnect(myRef).remove().then(() => set(myRef, { t: serverTimestamp() }));
+        }
+      });
+
+      // Contador em tempo real: atualiza na hora para todo mundo, sem consultar de segundo em segundo
+      onValue(listRef, (snap) => {
+        const n = snap.size;
+        dotEl.className = "on";
+        countEl.textContent = n;
+        labelEl.textContent = n === 1 ? "pessoa online agora" : "pessoas online agora";
+      }, mostrarOffline);
+
+      // Saída mais rápida ao fechar a aba ou o app
+      window.addEventListener("pagehide", () => { if (myRef) remove(myRef); });
+      window.addEventListener("pageshow", (e) => {
+        if (e.persisted && myRef) set(myRef, { t: serverTimestamp() });
+      });
+    } catch (_) {
+      mostrarOffline();
+    }
+  </script>
+</body>
+</html>
